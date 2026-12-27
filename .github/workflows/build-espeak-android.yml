@@ -1,0 +1,64 @@
+name: Build eSpeak NG Android ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out build-pipeline repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build dependencies
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+
+      - name: Fetch pinned official eSpeak NG source
+        env:
+          ESPEAK_NG_COMMIT: dd0b123d39750baf8935893ee0b63220ddaa4abb
+        run: |
+          git clone https://github.com/espeak-ng/espeak-ng.git upstream
+          git -C upstream checkout --detach "$ESPEAK_NG_COMMIT"
+          echo "Building eSpeak NG commit: $(git -C upstream rev-parse HEAD)"
+
+      - name: Build upstream Android debug APK and native components
+        working-directory: upstream/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Collect ARM64 native library and voice data
+        run: |
+          mkdir -p output
+          find upstream/android -type f -name 'libttsespeak.so' -path '*arm64-v8a*' -print -exec cp {} output/ \;
+          find upstream/android -type f -name 'espeakdata.zip' -print -exec cp {} output/ \;
+          find upstream/android -type f -name '*.apk' -path '*outputs/apk/debug*' -print -exec cp {} output/ \;
+          cp upstream/COPYING output/ESPEAK-NG-COPYING
+          cp upstream/android/AGENTS.md output/UPSTREAM-ANDROID-BUILD-NOTES.md
+          echo "Collected files:"
+          find output -maxdepth 1 -type f -printf '%f (%s bytes)\n'
+          test -n "$(find output -maxdepth 1 -type f -name 'libttsespeak.so' -print -quit)"
+          test -n "$(find output -maxdepth 1 -type f -name 'espeakdata.zip' -print -quit)"
+
+      - name: Publish build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: espeak-ng-android-arm64
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14
