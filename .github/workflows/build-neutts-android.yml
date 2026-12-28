@@ -58,7 +58,7 @@ jobs:
           NEUTTS_TELEMETRY_FIELDS: "1"
         run: |
           chmod +x scripts/build_android.sh
-          scripts/build_android.sh --abi arm64-v8a --out dist/android
+          scripts/build_android.sh --abi arm64-v8a --out "$GITHUB_WORKSPACE/upstream/runtime/dist/android"
           test -s dist/android/neutts.aar
           test -s dist/android/libs/arm64-v8a/libneutts.so
           test -s dist/android/libs/arm64-v8a/libneutts_telemetry.so
