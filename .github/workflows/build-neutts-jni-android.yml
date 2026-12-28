@@ -1,0 +1,77 @@
+name: Build NeuTTS JNI Bridge ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ANDROID_API: "26"
+      NEUTTS_OFFICIAL_BUILD: "OFF"
+      NEUTTS_TELEMETRY_URL: ""
+      NEUTTS_TELEMETRY_DEFAULT: "-1"
+      NEUTTS_TELEMETRY_FIELDS: "1"
+    steps:
+      - name: Check out bridge source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl make ninja-build python3 unzip zip
+
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Fetch pinned NeuTTS source and build ARM64 library
+        env:
+          NEUTTS_COMMIT: 508ae30ef672c0c523365d1671fbbd29851ada4d
+        run: |
+          git clone https://github.com/neuphonic/neutts.git upstream
+          git -C upstream checkout --detach "$NEUTTS_COMMIT"
+          git -C upstream submodule update --init --recursive
+          cd upstream/runtime
+          chmod +x scripts/build_android.sh
+          scripts/build_android.sh --abi arm64-v8a --out "$GITHUB_WORKSPACE/upstream/runtime/dist/android"
+          test -s dist/android/libs/arm64-v8a/libneutts.so
+          test -s dist/android/include/neutts.h
+
+      - name: Stage JNI bridge inputs
+        run: |
+          mkdir -p bridge-build-input/lib bridge-build-input/include
+          cp bridge/neutts_jni.cpp bridge-build-input/
+          cp bridge/CMakeLists.txt bridge-build-input/
+          cp upstream/runtime/dist/android/libs/arm64-v8a/libneutts.so bridge-build-input/lib/
+          cp upstream/runtime/dist/android/include/neutts.h bridge-build-input/include/
+
+      - name: Compile JNI bridge for Android ARM64
+        run: |
+          cmake -S bridge-build-input -B bridge-build-output             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake"             -DANDROID_ABI=arm64-v8a             -DANDROID_PLATFORM=android-26             -DCMAKE_BUILD_TYPE=Release
+          cmake --build bridge-build-output --config Release --parallel 2
+          mkdir -p output
+          find bridge-build-output -type f -name 'libneutts_jni.so' -exec cp {} output/ \;
+          test -s output/libneutts_jni.so
+          file output/libneutts_jni.so
+          readelf -h output/libneutts_jni.so | grep -E 'Class:|Machine:'
+
+      - name: Publish ARM64 JNI bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: neutts-jni-android-arm64
+          path: output/libneutts_jni.so
+          if-no-files-found: error
+          retention-days: 14
