@@ -14,6 +14,7 @@ std::unordered_map<std::string, neutts_voice *> g_voices;
 std::mutex g_engine_mutex;
 std::atomic<uint64_t> g_stop_generation{0};
 std::atomic<uint64_t> g_cancelled_request{0};
+std::atomic<uint64_t> g_active_request{0};
 
 void append_utf8(std::string &out, uint32_t cp) {
     if (cp <= 0x7f) out.push_back(static_cast<char>(cp));
@@ -243,18 +244,23 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeSynthesizeWithProfile(
         return g_model ? NEUTTS_ERR_INVALID_VOICE : NEUTTS_ERR_INVALID_MODEL;
     }
     const uint64_t request = static_cast<uint64_t>(request_id);
+    g_cancelled_request.store(0);
+    g_active_request.store(request);
     StreamContext context{env, callback, audio, word, request, g_stop_generation.load(), false};
     neutts_status status = neutts_synthesize_stream_words(g_model, it->second,
         input.c_str(), lang.c_str(), static_cast<uint64_t>(seed),
         on_audio, on_word, &context, nullptr);
     if (context.failed && status == NEUTTS_OK) status = NEUTTS_ERR_INTERNAL;
+    g_active_request.store(0);
+    g_cancelled_request.store(0);
     env->DeleteLocalRef(cls);
     return static_cast<jint>(status);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_reecedunn_espeak_NeuttsEngine_nativeStopRequest(JNIEnv *, jclass, jlong request_id) {
-    if (request_id != 0) g_cancelled_request.store(static_cast<uint64_t>(request_id));
+    if (request_id != 0 && g_active_request.load() == static_cast<uint64_t>(request_id))
+        g_cancelled_request.store(static_cast<uint64_t>(request_id));
 }
 
 extern "C" JNIEXPORT void JNICALL
