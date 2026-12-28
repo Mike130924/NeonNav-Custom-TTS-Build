@@ -265,7 +265,7 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeStop(JNIEnv *, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_reecedunn_espeak_NeuttsEngine_nativeClose(JNIEnv *, jclass) {
-    g_stop_all.store(true);
+    g_stop_generation.fetch_add(1);
     std::lock_guard<std::mutex> lock(g_engine_mutex);
     close_voices();
     if (g_model) { neutts_model_close(g_model); g_model = nullptr; }
