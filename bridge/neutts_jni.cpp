@@ -243,7 +243,6 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeSynthesizeWithProfile(
         return g_model ? NEUTTS_ERR_INVALID_VOICE : NEUTTS_ERR_INVALID_MODEL;
     }
     const uint64_t request = static_cast<uint64_t>(request_id);
-    g_cancelled_request.store(0);
     StreamContext context{env, callback, audio, word, request, g_stop_generation.load(), false};
     neutts_status status = neutts_synthesize_stream_words(g_model, it->second,
         input.c_str(), lang.c_str(), static_cast<uint64_t>(seed),
