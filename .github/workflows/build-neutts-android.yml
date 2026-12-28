@@ -38,7 +38,6 @@ jobs:
             "platforms;android-37" \
             "ndk;29.0.14206865"
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          echo "ANDROID_API=26" >> "$GITHUB_ENV"
 
       - name: Fetch pinned NeuTTS source
         env:
@@ -53,9 +52,6 @@ jobs:
       - name: Build NeuTTS Android ARM64 library and AAR
         working-directory: upstream/runtime
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
           NEUTTS_OFFICIAL_BUILD: "OFF"
           NEUTTS_TELEMETRY_URL: ""
           NEUTTS_TELEMETRY_DEFAULT: "-1"
