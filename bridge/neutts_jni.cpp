@@ -12,7 +12,7 @@ namespace {
 neutts_model *g_model = nullptr;
 std::unordered_map<std::string, neutts_voice *> g_voices;
 std::mutex g_engine_mutex;
-std::atomic<bool> g_stop_all{false};
+std::atomic<uint64_t> g_stop_generation{0};
 std::atomic<uint64_t> g_cancelled_request{0};
 
 void append_utf8(std::string &out, uint32_t cp) {
@@ -79,8 +79,9 @@ jstring to_java(JNIEnv *env, const char *value) {
     return env->NewString(chars.data(), static_cast<jsize>(chars.size()));
 }
 
-bool cancelled(uint64_t request_id) {
-    return g_stop_all.load() || (request_id != 0 && g_cancelled_request.load() == request_id);
+bool cancelled(uint64_t request_id, uint64_t stop_generation) {
+    return g_stop_generation.load() != stop_generation ||
+           (request_id != 0 && g_cancelled_request.load() == request_id);
 }
 
 struct StreamContext {
@@ -89,15 +90,16 @@ struct StreamContext {
     jmethodID audio_method;
     jmethodID word_method;
     uint64_t request_id;
+    uint64_t stop_generation;
     bool failed = false;
 };
 
 int on_audio(const float *samples, size_t count, void *user) {
     auto *ctx = static_cast<StreamContext *>(user);
-    if (cancelled(ctx->request_id) || ctx->failed) return 0;
+    if (cancelled(ctx->request_id, ctx->stop_generation) || ctx->failed) return 0;
     constexpr size_t chunk_size = 2048;
     for (size_t offset = 0; offset < count; offset += chunk_size) {
-        if (cancelled(ctx->request_id)) return 0;
+        if (cancelled(ctx->request_id, ctx->stop_generation)) return 0;
         const size_t n = std::min(chunk_size, count - offset);
         jshortArray audio = ctx->env->NewShortArray(static_cast<jsize>(n));
         if (!audio) { ctx->failed = true; return 0; }
@@ -112,12 +114,12 @@ int on_audio(const float *samples, size_t count, void *user) {
         ctx->env->DeleteLocalRef(audio);
         if (ctx->env->ExceptionCheck()) { ctx->failed = true; return 0; }
     }
-    return cancelled(ctx->request_id) ? 0 : 1;
+    return cancelled(ctx->request_id, ctx->stop_generation) ? 0 : 1;
 }
 
 void on_word(int index, const char *text, double start_s, double end_s, void *user) {
     auto *ctx = static_cast<StreamContext *>(user);
-    if (cancelled(ctx->request_id) || ctx->failed || !text) return;
+    if (cancelled(ctx->request_id, ctx->stop_generation) || ctx->failed || !text) return;
     jstring word = to_java(ctx->env, text);
     if (!word) { ctx->failed = true; return; }
     ctx->env->CallVoidMethod(ctx->callback, ctx->word_method,
@@ -147,7 +149,6 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeOpenModel(
     options.data_dir = data_dir ? data.c_str() : nullptr;
     options.neural_engine = NEUTTS_NEURAL_ENGINE_OFF;
     options.telemetry = 0;
-    g_stop_all.store(false);
     return static_cast<jint>(neutts_model_open(bp.c_str(), dp.c_str(), &options, &g_model));
 }
 
@@ -242,8 +243,8 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeSynthesizeWithProfile(
         return g_model ? NEUTTS_ERR_INVALID_VOICE : NEUTTS_ERR_INVALID_MODEL;
     }
     const uint64_t request = static_cast<uint64_t>(request_id);
-    StreamContext context{env, callback, audio, word, request, false};
-    g_stop_all.store(false);
+    g_cancelled_request.store(0);
+    StreamContext context{env, callback, audio, word, request, g_stop_generation.load(), false};
     neutts_status status = neutts_synthesize_stream_words(g_model, it->second,
         input.c_str(), lang.c_str(), static_cast<uint64_t>(seed),
         on_audio, on_word, &context, nullptr);
@@ -259,7 +260,7 @@ Java_com_reecedunn_espeak_NeuttsEngine_nativeStopRequest(JNIEnv *, jclass, jlong
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_reecedunn_espeak_NeuttsEngine_nativeStop(JNIEnv *, jclass) {
-    g_stop_all.store(true);
+    g_stop_generation.fetch_add(1);
 }
 
 extern "C" JNIEXPORT void JNICALL
